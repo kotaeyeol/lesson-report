@@ -1136,37 +1136,62 @@ function update(){clearTimeout(tm);tm=setTimeout(()=>{render();status();if(!grid
 
 /* ---------- AI ---------- */
 function summaryData(){
-  const D=last;
-  return{시험:`${$('#year').value}학년도 ${$('#exam').value}`,교과목:$('#subject').value,학년평균:+f1(D.gm)||null,예상평균:isFinite(D.exp)?D.exp:null,직전시험평균:isFinite(D.prev)?D.prev:null,
+  const D=last,T=D.T;
+  const grp={};D.items.forEach(i=>{const k=D.gkey[i.q]||D.map[i.q];if(!k)return;(grp[k]=grp[k]||[]).push(i)});
+  return{시험:`${$('#year').value}학년도 ${$('#exam').value}`,교과목:$('#subject').value||undefined,학년:$('#grade').value||undefined,
+    학년평균:isFinite(D.gm)?+f1(D.gm):null,예상평균:isFinite(D.exp)?D.exp:null,직전시험평균:isFinite(D.prev)?D.prev:null,
     학급평균:D.cls.map(c=>({반:c.c,평균:+f1(c.m)})),학급편차:isFinite(D.gap)?+f1(D.gap):null,
-    문항:D.items.map(i=>({번호:i.q,정답률:+f1(i.rate),내용요소:D.map[i.q]||undefined,성취기준:(D.infoQ[i.q]||{}).std||undefined,정답:i.ans||undefined,선지응답률:i.opts||undefined})),
-    급간분포:D.bins.map(b=>({급간:`${b.lo}~${b.hi}`,인원:b.c})),응시인원:D.N||null,
-    예상난이도와_크게_어긋난_문항:(D.pred||[]).filter(x=>x.big).map(x=>({번호:x.q,예상:x.exp,정답률:+f1(x.rate)})),
+    점수분포:D.N?{응시인원:D.N,가장많은구간:lab(D.mode),'90점이상_비율':+f1(pct(D.top,D.N)),'40점미만_비율':+f1(pct(D.low,D.N)),표준편차추정:+f1(D.sd),두집단분포:!!D.bimodal,급간:D.bins.map(b=>({급간:`${b.lo}~${b.hi}`,인원:b.c}))}:undefined,
+    문항요약:D.items.length?{문항수:D.items.length,평균정답률:+f1(D.avgRate),[`정답률${T.hi}이상`]:D.easy.map(i=>i.q),[`정답률${T.lo}이하`]:D.hard.map(i=>i.q),
+      난이도구성:{쉬움_80이상:D.bE,보통:D.bM,어려움_40미만:D.bH},배점반영정답률:isFinite(D.wRate)?+f1(D.wRate):undefined}:undefined,
+    문항:D.items.map(i=>({번호:i.q,정답률:+f1(i.rate),내용요소:D.map[i.q]||undefined,성취기준:(D.infoQ[i.q]||{}).std||undefined,예상난이도:(D.infoQ[i.q]||{}).diff||undefined,배점:isFinite((D.infoQ[i.q]||{}).pt)?D.infoQ[i.q].pt:undefined,정답:i.ans||undefined,선지응답률:i.opts||undefined})),
+    [`${D.groupBy}별_평균정답률`]:Object.keys(grp).length?Object.entries(grp).map(([k,a])=>({[D.groupBy]:k,문항:a.map(i=>i.q),평균정답률:+f1(a.reduce((s,i)=>s+i.rate,0)/a.length)})):undefined,
+    예상난이도와_크게_어긋난_문항:(D.pred||[]).filter(x=>x.big).map(x=>({번호:x.q,예상:x.exp,정답률:+f1(x.rate),방향:x.dir==='harder'?'예상보다 어려움':'예상보다 쉬움'})),
+    오답쏠림:(D.attr||[]).map(a=>({번호:a.q,오답선지:a.o,선택률:+f1(a.r),정답률:+f1(a.rate)})),
+    정답번호분포:D.ansDist?{'①':D.ansDist[0],'②':D.ansDist[1],'③':D.ansDist[2],'④':D.ansDist[3],'⑤':D.ansDist[4],같은번호연속:(D.runs||[]).map(r=>`${r.from}~${r.to}번`)}:undefined,
+    서답형문항수:D.essay&&D.essay.length||undefined,
     학기말성취도:D.ach||undefined,
-    지난시험비교:D.prevD?{지난시험:D.prevD.label,지난평균:D.prevD.gm,내용요소별:(D.cmpC||[]).map(x=>({내용요소:x.c,지난:+f1(x.p),이번:+f1(x.n)}))}:undefined,
-    기준값:D.T};
+    지난시험비교:D.prevD?{지난시험:D.prevD.label,지난평균:D.prevD.gm,[`${D.groupBy}별`]:(D.cmpC||[]).map(x=>({항목:x.c,지난:+f1(x.p),이번:+f1(x.n)}))}:undefined,
+    판단기준:T};
 }
-function buildPrompt(){
+/* 2쪽 '분석 및 개선 방향' 칸에 글씨 10px 이상으로 들어가는 글자 수를 실제로 채워 보며 잰다 */
+function adviceBudget(){
+  const p=$('#p2');const ul=[1,2,3].map(k=>$('#adv'+k));if(!p||ul.some(x=>!x))return{cap:1800,draft:0};
+  const draft=ul.reduce((s,u)=>s+[...u.querySelectorAll('li')].reduce((t,l)=>t+l.textContent.length,0),0);
+  const keep=ul.map(u=>u.innerHTML),fs0=p.style.getPropertyValue('--afs');
+  const unit='문항 정답률을 근거로 원인을 해석하고 수업과 출제에서 바로 해볼 수 있는 제안을 덧붙인 문장입니다. ';
+  const fill=n=>{const per=Math.round(n/18);const li='<li>'+unit.repeat(Math.ceil(per/unit.length)).slice(0,per)+'</li>';ul.forEach(u=>u.innerHTML=li.repeat(6))};
+  const ok=n=>{fill(n);fitText();return parseFloat(p.style.getPropertyValue('--afs'))>=10&&p.scrollHeight<=p.clientHeight+1};
+  let lo=400,hi=4000;for(let k=0;k<9;k++){const m=(lo+hi)>>1;if(ok(m))lo=m;else hi=m}
+  ul.forEach((u,i)=>u.innerHTML=keep[i]);if(fs0)p.style.setProperty('--afs',fs0);fitText();
+  return{cap:Math.round(lo*0.93),draft};
+}
+function buildPrompt(target){
   const a=[1,2,3].map(k=>[...$('#adv'+k).querySelectorAll('li')].map(l=>'- '+l.textContent).join('\n'));
-  return `당신은 고등학교 평가 전문가이자 동료 교사입니다. 아래는 한 교사의 정기시험 결과 요약 지표와 규칙 기반 진단 초안입니다.
-이 교사의 시험 결과에 꼭 맞춘 조언을 써 주세요. 일반론이 아니라, 이 교과목과 내용요소에서 다음 수업 때 바로 해볼 수 있는 활동과 다음 시험 출제를 어떻게 고치면 좋을지 구체적으로 제안해 주세요.
+  const B=adviceBudget();const goal=target||Math.max(Math.min(B.cap,Math.round(B.draft*1.6)),Math.min(B.cap,B.draft+400));
+  const subj=$('#subject').value.trim()||'해당 교과';
+  return `당신은 고등학교 ${subj} 교과의 수업과 평가를 잘 아는 수석교사입니다.
+아래는 한 선생님의 정기시험 결과를 정리한 데이터와, 정해진 규칙으로 자동 작성한 진단 초안입니다.
+이 선생님이 다음 학기 수업과 출제를 준비하며 읽을 '분석 및 개선 방향'을 써 주세요.
 
-규칙:
-- 데이터에 있는 숫자만 쓰고, 새 수치를 계산하거나 지어내지 마세요.
-- 교사를 평가하지 말고, 동료로서 성찰을 돕는 존댓말 어조로 쓰세요.
-- 각 항목은 2~4개의 짧은 문장(개조식, "- "로 시작)으로 쓰세요.
-- 문항 번호, 내용요소를 구체적으로 짚어 주세요.
-- [3] 수업 지도 방안에는 수업 활동 예시(무엇을, 어떻게)를 1~2개 넣어 주세요.
-- 아래 머리글을 그대로 사용하고 다른 말은 덧붙이지 마세요.
+[작성 원칙]
+1. 초안의 모든 사항을 빠짐없이 담되, 초안보다 더 깊이 있고 자세하게 다시 써 주세요. 데이터에서 새로 보이는 점(성취기준·내용요소별 차이, 예상 난이도와 어긋난 문항, 오답 쏠림, 학급 간 차이, 분포 모양 등)도 더해 주세요.
+2. 한 줄마다 "근거(데이터의 숫자·문항 번호) → 해석(왜 그런 결과가 나왔을지) → 구체적 제안" 순서로 1~3문장으로 써 주세요.
+3. [1] [2] [3] 각각 5~7줄로 써 주세요.
+4. [3]에는 ${subj} 교과의 특성에 맞는 수업 활동을 2~3개 넣어 주세요. 각 활동은 "활동 이름: 대상 성취기준·문항 / 진행 방법 / 소요 시간" 형식으로 써 주세요. 일반론이 아니라 이 교과에서 바로 해볼 수 있는 활동이어야 합니다.
+5. 전체 분량은 공백 포함 약 ${goal}자(±10%)로 맞춰 주세요. A4 한 쪽 칸에 들어가야 하므로 이보다 길게 쓰지 마세요.
+6. 데이터에 없는 숫자는 쓰지 마세요. 새로 계산하지도 마세요.
+7. 교사를 평가하지 말고, 동료로서 성찰을 돕는 존댓말로 쓰세요.
 
+[출력 형식] 아래 제목 세 줄을 그대로 쓰고, 각 줄은 "- "로 시작하세요. 굵게(**), #, 번호 매기기 같은 꾸밈은 쓰지 마세요. 제목과 줄 외에 다른 말은 쓰지 마세요.
 [1] 시험 결과 분석
 [2] 다음 출제 방향
 [3] 수업 지도 방안
 
-데이터(JSON):
+[데이터(JSON)]
 ${JSON.stringify(summaryData())}
 
-규칙 기반 진단 초안:
+[규칙 기반 진단 초안 (약 ${B.draft}자)]
 [1]
 ${a[0]}
 [2]
@@ -1174,7 +1199,20 @@ ${a[1]}
 [3]
 ${a[2]}`;
 }
-function parseAI(t){const p={1:[],2:[],3:[]};let cur=0;t.split('\n').forEach(line=>{const m=line.match(/^\s*\[([123])\]/);if(m){cur=+m[1];return}const s=line.replace(/^\s*[-*•·]\s*/,'').replace(/\*\*/g,'').replace(/^#+\s*/,'').trim();if(cur&&s)p[cur].push(s)});return p}
+function parseAI(t){
+  const p={1:[],2:[],3:[]};let cur=0;
+  const head=/^\s*(?:#+\s*)?(?:\*\*|__)?\s*(?:\[\s*([123])\s*\]|([123])\s*[.)]\s*(?=시험|다음|수업|평가))/;
+  String(t).replace(/\r/g,'').split('\n').forEach(line=>{
+    const m=line.match(head);
+    if(m&&/(시험|출제|수업|지도|분석|방향|방안)/.test(line)||/^\s*\[\s*[123]\s*\]\s*$/.test(line)){cur=+(m?(m[1]||m[2]):line.match(/[123]/)[0]);const rest=line.replace(head,'').replace(/^[^\-–:]*?(분석|방향|방안)\s*(\(.*?\))?\s*[:：-]?/,'').replace(/\*\*|__/g,'').trim();if(rest&&rest.length>12)p[cur].push(rest);return}
+    if(!cur)return;
+    const isItem=/^\s*(?:[-*•·▪◦]|\d+[.)])\s+/.test(line);
+    const s=line.replace(/^\s*(?:[-*•·▪◦]|\d+[.)])\s+/,'').replace(/\*\*|__/g,'').replace(/^#+\s*/,'').trim();
+    if(!s)return;
+    if(isItem||!p[cur].length)p[cur].push(s);else p[cur][p[cur].length-1]+=' '+s;
+  });
+  return p;
+}
 function checkNums(text){
   const ok=new Set();const walk=v=>{if(typeof v==='number'){ok.add(+f1(v));ok.add(Math.round(v))}else if(v&&typeof v==='object')Object.values(v).forEach(walk);else if(typeof v==='string')(v.match(/\d+(\.\d+)?/g)||[]).forEach(x=>ok.add(+x))};walk(summaryData());
   (buildPrompt().match(/\d+(\.\d+)?/g)||[]).forEach(x=>ok.add(+x));
@@ -1209,10 +1247,11 @@ async function callAI(prompt){
   let model=$('#aiModel').value;if(model==='__custom')model=$('#aiModelCustom').value.trim();
   if(!model)throw new Error('모델을 골라 주세요');
   const key=$('#apiKey').value.trim();if(!key)throw new Error('Gemini API 키를 넣어 주세요');
-  const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{temperature:.4}})});
+  const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{temperature:.5,maxOutputTokens:8192}})});
   const j=await r.json();if(!r.ok)throw new Error(j.error?.message||('오류 '+r.status));
   const out=(j.candidates?.[0]?.content?.parts||[]).filter(p=>!p.thought).map(p=>p.text||'').join('');
   if(!out)throw new Error('응답이 비어 있어요. 다른 모델을 골라 보세요');
+  if(j.candidates?.[0]?.finishReason==='MAX_TOKENS')console.warn('응답이 길이 제한에서 잘렸어요');
   return out;
 }
 
@@ -1568,16 +1607,27 @@ $('#copyTxt').addEventListener('click',()=>{const txt=[$('#p1 h2').textContent,.
 $('#aiCopy').addEventListener('click',()=>{if(!agreed())return;copy(buildPrompt(),$('#aiSt'),'질문을 복사했어요. gemini.google.com에 붙여넣으면 키 없이도 조언을 받을 수 있어요. 붙여넣는 순간 요약 정보가 Google로 전송돼요.')});
 function agreed(){if($('#aiAgree').checked)return true;const st=$('#aiSt');st.className='st bad';st.textContent='위의 주의 사항을 읽고 동의에 체크해 주세요.';$('#aiCaution').scrollIntoView({block:'nearest'});return false}
 $('#aiAgree').addEventListener('change',()=>{tourCheck();if($('#aiAgree').checked){$('#aiSt').className='st';$('#aiSt').textContent=''}});
+function p2Overflow(){const p=$('#p2');return !!p&&(p.scrollHeight>p.clientHeight+1||parseFloat(p.style.getPropertyValue('--afs'))<9.5)}
+function putAI(p){[1,2,3].forEach(k=>{if(p[k].length)$('#adv'+k).innerHTML=p[k].map(x=>`<li>${esc(x)}</li>`).join('')});edited=true;fitText()}
 $('#aiRun').addEventListener('click',async()=>{if(!agreed())return;
-  const st=$('#aiSt'),b=$('#aiRun');st.className='st';st.textContent='AI가 선생님의 시험 결과를 살펴보고 조언을 쓰는 중이에요… (10~30초)';b.disabled=true;
+  const st=$('#aiSt'),b=$('#aiRun');st.className='st';st.textContent='AI가 선생님의 시험 결과를 살펴보고 조언을 쓰는 중이에요… (20~60초)';b.disabled=true;
+  const before=[1,2,3].map(k=>$('#adv'+k).innerHTML),wasEdited=edited;
   try{
-    const txt=await callAI(buildPrompt());const p=parseAI(txt);
+    const B=adviceBudget();let prompt=buildPrompt();
+    let txt=await callAI(prompt),p=parseAI(txt);
     if(!p[1].length&&!p[2].length&&!p[3].length)throw new Error('응답 형식을 읽지 못했어요');
-    [1,2,3].forEach(k=>{if(p[k].length)$('#adv'+k).innerHTML=p[k].map(s=>`<li>${esc(s)}</li>`).join('')});edited=true;fitText();
+    putAI(p);
+    if(p2Overflow()){ // 2쪽을 넘치면 분량을 줄여 한 번 더
+      const len=[1,2,3].reduce((s,k)=>s+p[k].join('').length,0);
+      st.textContent='2쪽에 맞도록 분량을 조금 줄여서 다시 받는 중이에요…';
+      const t2=await callAI(buildPrompt(Math.round(Math.min(len,B.cap)*0.82)));const p2=parseAI(t2);
+      if(p2[1].length||p2[2].length||p2[3].length){txt=t2;p=p2;putAI(p)}
+    }
     tourFlags.ai=true;aiHtml=[1,2,3].map(k=>$('#adv'+k).innerHTML);aiShown=true;undoUI();tourCheck();
-    const bad=checkNums(txt);st.className='st '+(bad.length?'bad':'ok');
-    st.textContent=bad.length?`AI 맞춤 조언을 받았어요. 보고서 2쪽에 반영했어요. 다만 데이터에 없는 숫자(${bad.slice(0,6).join(', ')})가 있으니 확인해 주세요.`:'AI 맞춤 조언을 받았어요. 보고서 2쪽에 반영했어요. 숫자는 모두 데이터와 일치합니다.';
-  }catch(e){st.className='st bad';st.textContent=`연결하지 못했어요: ${e.message}. 키와 모델을 확인하거나, '질문만 복사'로 Gemini 화면에 붙여넣어 쓰세요.`}
+    const after=[1,2,3].reduce((s,k)=>s+p[k].join('').length,0);
+    const bad=checkNums(txt),over=p2Overflow();st.className='st '+(bad.length||over?'bad':'ok');
+    st.textContent=`AI 맞춤 조언을 받았어요(약 ${after}자, 자동 문장 ${B.draft}자). 보고서 2쪽에 반영했어요.`+(bad.length?` 다만 데이터에 없는 숫자(${bad.slice(0,6).join(', ')})가 있으니 확인해 주세요.`:' 숫자는 모두 데이터와 일치합니다.')+(over?' 2쪽 칸이 빠듯해 글씨가 작아졌어요. 보고서에서 문장을 조금 줄여 주세요.':'');
+  }catch(e){[1,2,3].forEach((k,i)=>$('#adv'+k).innerHTML=before[i]);edited=wasEdited;fitText();st.className='st bad';st.textContent=`연결하지 못했어요: ${e.message}. 키와 모델을 확인하거나, '질문만 복사'로 Gemini 화면에 붙여넣어 쓰세요.`}
   b.disabled=false;
 });
 document.querySelectorAll('.card .hint, .mbox .hint, .gsteps span').forEach(el=>{el.innerHTML=el.innerHTML.replace(/([다요]\.|[다요]!)\s+(?=\S)/g,'$1<br>')});
